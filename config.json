@@ -19,6 +19,10 @@
         {
           "name": "webscraper_agent",
           "description": "Direct Web Scraper agent queries"
+        },
+        {
+          "name": "dynamic_prefilter_agent",
+          "description": "Agent for dynamically prefiltering CNC date-based queries"
         }
       ],
       "prompts": [
@@ -33,6 +37,10 @@
         {
           "name": "Web Scraper System Prompt",
           "description": "System prompt for Web Scraper agent"
+        },
+        {
+          "name": "Dynamic Prefilter System Prompt",
+          "description": "System prompt for Prefilter agent"
         }
       ]
     }

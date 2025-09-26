@@ -38,7 +38,7 @@ Return cleaned answers in JSON like this:
   "sixsigma": "<filtered Six Sigma answer or empty if none valid>"
 }}
 """
-    model = genai.GenerativeModel("gemini-1.5-flash")
+    model = genai.GenerativeModel("gemini-2.0-flash")
     resp = model.generate_content(filter_prompt, generation_config={"temperature": 0})
     filtered = (resp.text or "").strip()
 
