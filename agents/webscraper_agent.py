@@ -13,7 +13,7 @@ SCRAPE_URLS = [
 
 # Helper function with retry
 def safe_gemini_call(payload, headers, retries=2, timeout=20):
-    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent"
+    url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent"
     for attempt in range(retries):
         try:
             response = requests.post(url, json=payload, headers=headers, timeout=timeout)

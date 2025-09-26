@@ -43,6 +43,6 @@ User Question:
 
 Answer:
 """
-    model = genai.GenerativeModel("gemini-1.5-flash")
+    model = genai.GenerativeModel("gemini-2.0-flash")
     resp = model.generate_content(prompt, generation_config={"temperature": 0, "max_output_tokens": 800})
     return {"answer": (resp.text or "").strip(), "sources": [{"id": r[0], "filename": r[1]} for r in retrieved]}
