@@ -47,15 +47,14 @@ async def create_app():
             show_tool_calls=True
         )
 
-        # Dynamic Prefilter agent
-        # Dynamic Prefilter agent (filter only its tool)
-        dynamic_prefilter_agent = Agent(
+        # Dynamic Prefilter agent (CNC Cycle Time)
+        cycletime_agent = Agent(
             name="Dynamic Prefilter CNC Agent",
             tools=[mcp_tools],  # 👈 restrict to this one tool
             model=llm,
             instructions=dedent("""
                 You are a CNC data analyst.
-                Only use the tool `dynamic_prefilter_agent`.
+                Only use the tool `cycletime_agent`.
                 Do not call CNC, Six Sigma, or Web scraper tools.
             """),
             markdown=True,
@@ -63,9 +62,23 @@ async def create_app():
             show_tool_calls=True
         )
 
+        # OEE Agent
+        oee_agent = Agent(
+            name="OEE Agent",
+            tools=[mcp_tools],  # 👈 restrict to this one tool
+            model=llm,
+            instructions=dedent("""
+                You are an OEE (Overall Equipment Effectiveness) specialist.
+                Only use the tool `oee_agent`.
+                Do not call CNC, Six Sigma, or Web scraper tools.
+            """),
+            markdown=True,
+            add_history_to_messages=True,
+            show_tool_calls=True
+        )
 
         playground = Playground(
-            agents=[agent, dynamic_prefilter_agent],
+            agents=[agent, cycletime_agent, oee_agent],
             name="CNC/SixSigma/Web Playground",
             description="Agno Playground Demo with FastMCP Tools",
             app_id="fastmcp-demo"
@@ -96,4 +109,3 @@ app = initialize_app()
 
 if __name__ == "__main__":
     serve_playground_app("client:app", reload=True)
-

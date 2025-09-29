@@ -127,7 +127,7 @@ def fetch_filtered_rows(tenantid=None, start_date=None, end_date=None, machineid
 # -------------------------------
 # Generate answer with Gemini
 # -------------------------------
-def dynamic_prefilter_generate_answer(user_query: str):
+def cycletime_generate_answer(user_query: str):
     tenantid, machineid = extract_filters(user_query)
     start_date, end_date = parse_relative_dates(user_query)
     rows = fetch_filtered_rows(tenantid, start_date, end_date, machineid)

@@ -3,10 +3,11 @@ from tools.unified_agent import cnc_sixsigma_unified
 from agents.cnc_agent import cnc_generate_answer
 from agents.sixsigma_agent import sixsigma_generate_answer
 from agents.webscraper_agent import webscraper_generate_answer
-from agents.cycletime_agent import dynamic_prefilter_generate_answer
+from agents.cycletime_agent import cycletime_generate_answer
 from prompts.cnc_prompts import get_cnc_system_prompt
 from prompts.sixsigma_prompts import get_sixsigma_system_prompt
 from prompts.webscraper_prompts import get_web_system_prompt
+from agents.oee_agent import oee_generate_answer 
 
 mcp = FastMCP("orchestrator-assistant")
 
@@ -33,9 +34,14 @@ def webscraper_agent(query: str):
     return webscraper_generate_answer(query)
 
 @mcp.tool()
-def dynamic_prefilter_agent(query: str):
+def cycletime_agent(query: str):
     """Ask a question to the Dynamic Prefilter Agent directly."""
-    return dynamic_prefilter_generate_answer(query)
+    return cycletime_generate_answer(query)
+
+@mcp.tool()
+def oee_assistant(query: str):
+    """Ask a question to the OEE SQL+Gemini Agent."""
+    return oee_generate_answer(query)
 
 # -------------------------------
 # Prompts
@@ -53,7 +59,7 @@ def web_system_prompt():
     return {"messages": [{"role": "system", "content": get_web_system_prompt()}]}
 
 @mcp.prompt(name="Dynamic Prefilter System Prompt")
-def dynamic_prefilter_system_prompt():
+def cycletime_system_prompt():
     return {"messages": [{"role": "system", "content": "System prompt for Dynamic Prefilter Agent"}]}
 
 # -------------------------------
