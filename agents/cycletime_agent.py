@@ -6,6 +6,7 @@ from decimal import Decimal
 from dotenv import load_dotenv
 from google.generativeai import GenerativeModel, configure
 from db import get_db_connection  # synchronous psycopg2 connection
+from prompts.cycletime_prompts import build_prompt
 
 load_dotenv()
 
@@ -15,50 +16,97 @@ GEMINI_MODEL_NAME = os.getenv("GEMINI_MODEL_NAME", "models/gemini-2.0-flash")
 
 
 # -------------------------------
-# Helpers: Parse relative dates
+# Extended Date Parser
 # -------------------------------
 def parse_relative_dates(text: str):
+    """
+    Parse flexible relative date expressions like:
+    - today, yesterday
+    - this week, last week
+    - this month, last month
+    - first/second/last week of June
+    - June 1-7
+    """
+    text = text.lower()
     today = date.today()
     start_date = end_date = None
-    text = text.lower()
 
+    # Match 'first week of June', 'last week of June'
+    m_week = re.search(r"(first|second|third|fourth|last)\s+week\s+of\s+(\w+)", text)
+    if m_week:
+        week_map = {"first": 0, "second": 1, "third": 2, "fourth": 3, "last": -1}
+        week_number = week_map[m_week.group(1)]
+        month_name = m_week.group(2)
+        try:
+            month_number = datetime.strptime(month_name, "%B").month
+        except ValueError:
+            try:
+                month_number = datetime.strptime(month_name, "%b").month
+            except ValueError:
+                return None, None
+
+        first_day_month = date(today.year, month_number, 1)
+        if week_number >= 0:
+            start_date = first_day_month + timedelta(days=week_number * 7)
+            end_date = start_date + timedelta(days=6)
+        else:  # last week
+            if month_number == 12:
+                first_day_next_month = date(today.year + 1, 1, 1)
+            else:
+                first_day_next_month = date(today.year, month_number + 1, 1)
+            last_day_month = first_day_next_month - timedelta(days=1)
+            start_date = last_day_month - timedelta(days=6)
+            end_date = last_day_month
+        return start_date, end_date
+
+    # Match 'June 1-7'
+    m_range = re.search(r"(\d{1,2})-(\d{1,2})\s+of\s+(\w+)", text)
+    if m_range:
+        day_start, day_end, month_name = int(m_range.group(1)), int(m_range.group(2)), m_range.group(3)
+        try:
+            month_number = datetime.strptime(month_name, "%B").month
+        except ValueError:
+            try:
+                month_number = datetime.strptime(month_name, "%b").month
+            except ValueError:
+                return None, None
+        start_date = date(today.year, month_number, day_start)
+        end_date = date(today.year, month_number, day_end)
+        return start_date, end_date
+
+    # Simple keywords
     if "today" in text:
-        start_date = end_date = today
-    elif "yesterday" in text or "previous day" in text or "last day" in text:
-        start_date = end_date = today - timedelta(days=1)
-    elif "last week" in text or "previous week" in text:
+        return today, today
+    elif "yesterday" in text:
+        return today - timedelta(days=1), today - timedelta(days=1)
+    elif "last week" in text:
         last_sunday = today - timedelta(days=today.weekday() + 1)
         start_date = last_sunday - timedelta(days=6)
-        end_date = last_sunday
+        return start_date, last_sunday
     elif "this week" in text:
         start_date = today - timedelta(days=today.weekday())
-        end_date = today
-    elif "last month" in text or "previous month" in text:
+        return start_date, today
+    elif "last month" in text:
         first_day_this_month = today.replace(day=1)
         last_day_last_month = first_day_this_month - timedelta(days=1)
         start_date = last_day_last_month.replace(day=1)
-        end_date = last_day_last_month
+        return start_date, last_day_last_month
     elif "this month" in text:
         start_date = today.replace(day=1)
-        end_date = today
-    else:
-        m = re.search(r"last (\d+) days?", text)
-        if m:
-            n = int(m.group(1))
-            start_date = today - timedelta(days=n)
-            end_date = today
+        return start_date, today
 
-    # Explicit date format
+    # Fallback: explicit date like 2025-09-30 or 30-09-2025
     date_match = re.search(r"(\d{4}-\d{2}-\d{2}|\d{2}-\d{2}-\d{4})", text)
     if date_match:
         d = date_match.group(1)
         if "-" in d:
             parts = d.split("-")
             if len(parts[0]) == 4:
-                start_date = end_date = datetime.strptime(d, "%Y-%m-%d").date()
+                return datetime.strptime(d, "%Y-%m-%d").date(), datetime.strptime(d, "%Y-%m-%d").date()
             else:
-                start_date = end_date = datetime.strptime(d, "%d-%m-%Y").date()
-    return start_date, end_date
+                return datetime.strptime(d, "%d-%m-%Y").date(), datetime.strptime(d, "%d-%m-%Y").date()
+
+    return None, None
 
 
 # -------------------------------
@@ -79,7 +127,7 @@ def extract_filters(query: str):
 # -------------------------------
 # Fetch filtered rows (sync psycopg2)
 # -------------------------------
-def fetch_filtered_rows(tenantid=None, start_date=None, end_date=None, machineid=None):
+def fetch_filtered_rows(tenantid=None, start_date=None, end_date=None, machineid=None, limit: int = 100):
     query = "SELECT * FROM cnc.ft_cycletime_analysis WHERE TRUE"
     params = []
 
@@ -96,6 +144,9 @@ def fetch_filtered_rows(tenantid=None, start_date=None, end_date=None, machineid
     if machineid is not None:
         query += " AND LOWER(machineid) = LOWER(%s)"
         params.append(machineid)
+
+    query += " ORDER BY date DESC LIMIT %s"
+    params.append(limit)
 
     conn = get_db_connection()
     cur = conn.cursor()
@@ -135,17 +186,15 @@ def cycletime_generate_answer(user_query: str):
     if not rows:
         return {"answer": "No data found matching your query.", "sources": []}
 
-    context = json.dumps(rows, indent=2)
-    prompt = f"""
-You are a CNC data analyst. Use only the filtered records below.
-Do not fabricate any information.
+    prompt = build_prompt(user_query, rows)
 
-Filtered CNC data:
-{context}
-
-Question: {user_query}
-Answer using only the above data.
-"""
     model = GenerativeModel(GEMINI_MODEL_NAME)
     gen_resp = model.generate_content(prompt)
-    return {"answer": (gen_resp.text or "").strip(), "sources": []}
+
+    answer = (gen_resp.text or "").strip()
+
+    # Guardrail against hallucination
+    if not answer or "i cannot determine" in answer.lower():
+        return {"answer": "I cannot determine the answer from the available data.", "sources": []}
+
+    return {"answer": answer, "sources": []}

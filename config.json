@@ -21,8 +21,12 @@
           "description": "Direct Web Scraper agent queries"
         },
         {
-          "name": "dynamic_prefilter_agent",
+          "name": "cycletime_agent",
           "description": "Agent for dynamically prefiltering CNC date-based queries"
+        },
+        {
+          "name": "oee_agent",
+          "description": "Direct OEE analysis agent queries"
         }
       ],
       "prompts": [
@@ -39,8 +43,12 @@
           "description": "System prompt for Web Scraper agent"
         },
         {
-          "name": "Dynamic Prefilter System Prompt",
-          "description": "System prompt for Prefilter agent"
+          "name": "Cycletime System Prompt",
+          "description": "System prompt for Cycletime agent"
+        },
+        {
+          "name": "OEE System Prompt",
+          "description": "System prompt for OEE agent"
         }
       ]
     }
