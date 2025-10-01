@@ -1,25 +1,18 @@
-# agents/oee_agent.py
 import os
 import re
 import json
-import psycopg2
-from psycopg2.extras import RealDictCursor
 from datetime import datetime, date
 from decimal import Decimal
 from dotenv import load_dotenv
 import google.generativeai as genai
 from google.genai import Client
+from psycopg2.extras import RealDictCursor
+
+# ✅ use db.py connection
+from db import get_db_connection  
+from prompts.oee_prompts import build_oee_prompt
 
 load_dotenv()
-
-# ------------------------------
-# DB config
-# ------------------------------
-DB_HOST = os.getenv("CSV_DB_HOST") or os.getenv("DB_HOST")
-DB_NAME = os.getenv("CSV_DB_NAME") or os.getenv("DB_NAME")
-DB_USER = os.getenv("CSV_DB_USER") or os.getenv("DB_USER")
-DB_PASSWORD = os.getenv("CSV_DB_PASSWORD") or os.getenv("DB_PASSWORD")
-DB_PORT = int(os.getenv("CSV_DB_PORT", 5432))
 
 # ------------------------------
 # Gemini config
@@ -33,19 +26,6 @@ else:
 
 
 # ------------------------------
-# DB connection
-# ------------------------------
-def get_db_connection():
-    return psycopg2.connect(
-        host=DB_HOST,
-        database=DB_NAME,
-        user=DB_USER,
-        password=DB_PASSWORD,
-        port=DB_PORT
-    )
-
-
-# ------------------------------
 # Helpers
 # ------------------------------
 def json_serializer(obj):
@@ -54,30 +34,6 @@ def json_serializer(obj):
     if isinstance(obj, Decimal):
         return float(obj)
     return str(obj)
-
-
-def get_table_columns(table_name="cnc.ft_oee_analysis"):
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute(f"""
-        SELECT column_name, data_type
-        FROM information_schema.columns
-        WHERE table_name = '{table_name.split('.')[-1]}'
-    """)
-    cols = {row[0]: row[1] for row in cursor.fetchall()}
-    cursor.close()
-    conn.close()
-    return cols
-
-
-def get_sample_row(table_name="cnc.ft_oee_analysis"):
-    conn = get_db_connection()
-    cursor = conn.cursor(cursor_factory=RealDictCursor)
-    cursor.execute(f"SELECT * FROM {table_name} LIMIT 1")
-    row = cursor.fetchone()
-    cursor.close()
-    conn.close()
-    return row if row else {}
 
 
 def extract_json_paths(data, prefix=""):
@@ -107,40 +63,65 @@ def normalize_date(date_str: str) -> str:
 
 
 # ------------------------------
-# SQL + Gemini agent
+# Table info helpers (kept in agent)
+# ------------------------------
+def get_table_columns(table_name="cnc.ft_oee_analysis"):
+    conn = get_db_connection()
+    cursor = conn.cursor()
+    cursor.execute(f"""
+        SELECT column_name, data_type
+        FROM information_schema.columns
+        WHERE table_name = '{table_name.split('.')[-1]}'
+    """)
+    cols = {row[0]: row[1] for row in cursor.fetchall()}
+    cursor.close()
+    conn.close()
+    return cols
+
+
+def get_sample_row(table_name="cnc.ft_oee_analysis"):
+    conn = get_db_connection()
+    cursor = conn.cursor(cursor_factory=RealDictCursor)
+    cursor.execute(f"SELECT * FROM {table_name} LIMIT 1")
+    row = cursor.fetchone()
+    cursor.close()
+    conn.close()
+    return row if row else {}
+
+
+# ------------------------------
+# OEE agent
 # ------------------------------
 def oee_generate_answer(user_prompt, table_name="cnc.ft_oee_analysis", v2tenant=None):
     if not gemini_client:
         return {"error": "Gemini not available"}
 
+    # ✅ now columns/sample row come from agent-local helpers
     columns = get_table_columns(table_name)
     sample_row = get_sample_row(table_name)
+
     json_paths = {
         col: extract_json_paths(sample_row[col])
         for col, dtype in columns.items()
         if dtype in ("json", "jsonb") and sample_row.get(col)
     }
 
-    system_prompt = f"""
-You are a PostgreSQL expert. Generate SQL for table '{table_name}'.
-Columns: {', '.join(columns.keys())}
-Detected JSON structure: {json.dumps(json_paths, indent=2)}
-User request: {user_prompt}
-V2tenant: {v2tenant}
-Rules:
-1. Use -> for JSON objects, ->> for scalar values.
-2. Cast numbers where aggregation is applied.
-3. If the request mentions a JSON key, return full JSON object.
-4. Always alias extracted JSON fields with valid names (use col_ prefix if numeric).
-5. Convert dates into 'YYYY-MM-DD' automatically.
-6. Output ONLY the SQL query.
-"""
+    # Build strict prompt
+    system_prompt = build_oee_prompt(user_prompt, table_name, columns, json_paths, v2tenant)
+
     response = gemini_client.models.generate_content(
         model="gemini-2.5-flash",
         contents=system_prompt
     )
 
-    sql_text = re.sub(r"```(?:sql)?", "", response.text.strip()).strip()
+    sql_text = response.text.strip()
+
+    # Guardrail: if Gemini refused
+    if "I cannot determine the answer" in sql_text:
+        return {"message": "I cannot determine the answer from the available data."}
+
+    # Clean SQL
+    sql_text = re.sub(r"```(?:sql)?", "", sql_text).strip()
     sql_text = re.sub(r"AS\s+\"?(\d+)\"?", lambda m: f"AS col_{m.group(1)}", sql_text)
     sql_text = re.sub(r"'(\d{1,2}[-/]\d{1,2}[-/]\d{4})'",
                       lambda m: f"'{normalize_date(m.group(1))}'",
@@ -150,8 +131,14 @@ Rules:
     # Execute SQL
     conn = get_db_connection()
     cursor = conn.cursor(cursor_factory=RealDictCursor)
-    cursor.execute(sql_text)
-    rows = cursor.fetchall()
+    try:
+        cursor.execute(sql_text)
+        rows = cursor.fetchall()
+    except Exception as e:
+        cursor.close()
+        conn.close()
+        return {"error": f"SQL execution failed: {e}"}
+
     cursor.close()
     conn.close()
 
